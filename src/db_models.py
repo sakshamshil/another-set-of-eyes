@@ -1,7 +1,7 @@
 import secrets
 import uuid
 from datetime import datetime
-from sqlalchemy import Column, String, Text, DateTime, ForeignKey
+from sqlalchemy import Boolean, Column, String, Text, DateTime, ForeignKey, false
 from sqlalchemy.dialects.postgresql import UUID, ARRAY
 from sqlalchemy.orm import relationship
 from src.database import Base
@@ -33,6 +33,7 @@ class Document(Base):
     # Random per-doc key. A frame cannot send an Authorization header, so the URL carries this
     # instead. Never the passphrase — a sandboxed page can read its own URL.
     render_key = Column(String(32), unique=True, nullable=True, index=True)
+    starred = Column(Boolean, nullable=False, default=False, server_default=false())
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 

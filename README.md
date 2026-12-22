@@ -35,7 +35,9 @@ Passphrase is sent as `Authorization: Bearer <phrase>` on every API request.
 | PUT | `/api/documents/{id}` | Update title + content |
 | PATCH | `/api/documents/{id}` | Rename (title only) |
 | DELETE | `/api/documents/{id}` | Delete a doc |
-| DELETE | `/api/documents` | Clear all docs |
+| POST | `/api/documents/{id}/star` | Star a doc |
+| POST | `/api/documents/{id}/unstar` | Remove the star |
+| DELETE | `/api/documents` | Clear all docs except starred ones |
 | GET | `/api/documents/stream` | SSE stream (`?token=<phrase>`) |
 | GET | `/r/{render_key}` | Render an HTML doc — no passphrase, see below |
 
@@ -102,6 +104,7 @@ Two consequences:
 ```bash
 cp .env.example .env   # fill in DATABASE_URL and PHRASE_SECRET
 psql "$DATABASE_URL" -f migrations/001_add_html_docs.sql
+psql "$DATABASE_URL" -f migrations/002_add_starred.sql
 uvicorn src.main:app --reload --port 8080
 ```
 

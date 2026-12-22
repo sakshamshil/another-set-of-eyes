@@ -91,6 +91,7 @@ async def list_documents(
             title=d.title,
             status=d.status,
             kind=d.kind,
+            starred=d.starred,
             created_at=d.created_at,
             updated_at=d.updated_at,
         )
@@ -152,6 +153,32 @@ async def unarchive_document(
     return {"id": doc.id, "status": doc.status}
 
 
+@router.post("/{doc_id}/star", status_code=200)
+async def star_document(
+    doc_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    store = DocumentStore(db, user.id)
+    doc = await store.set_starred(doc_id, True)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"id": doc.id, "starred": doc.starred}
+
+
+@router.post("/{doc_id}/unstar", status_code=200)
+async def unstar_document(
+    doc_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    store = DocumentStore(db, user.id)
+    doc = await store.set_starred(doc_id, False)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"id": doc.id, "starred": doc.starred}
+
+
 @router.delete("/{doc_id}", status_code=204)
 async def delete_document(
     doc_id: str,
@@ -169,8 +196,8 @@ async def clear_all_documents(
     db: AsyncSession = Depends(get_db),
 ):
     store = DocumentStore(db, user.id)
-    count = await store.clear_all()
-    return {"deleted": count}
+    ids = await store.clear_all()
+    return {"deleted": len(ids), "ids": ids}
 
 
 @router.patch("/{doc_id}")

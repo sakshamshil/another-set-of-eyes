@@ -14,6 +14,13 @@
         </div>
       </div>
     </div>
+    <button class="action-btn star-btn" data-action="toggle-star" data-doc-id="{{ doc.id }}"
+            aria-pressed="{{ 'true' if doc.starred else 'false' }}" aria-label="Star {{ doc.title }}"
+            title="{{ 'Unstar' if doc.starred else 'Star' }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+      </svg>
+    </button>
     <div class="doc-actions">
       {% if doc.status == 'active' %}
       <button class="action-btn" data-action="rename-doc" data-doc-id="{{ doc.id }}" title="Rename">
@@ -60,6 +67,9 @@
   {% if status == 'archived' %}
   <p class="empty-state-title">No archived documents.</p>
   <p class="empty-state-sub">Archive a document to move it here.</p>
+  {% elif status == 'starred' %}
+  <p class="empty-state-title">No starred documents.</p>
+  <p class="empty-state-sub">Star a document to keep it here.</p>
   {% else %}
   <p class="empty-state-title">No documents yet.</p>
   <p class="empty-state-sub">Connect your agent and it will push docs here instantly.</p>

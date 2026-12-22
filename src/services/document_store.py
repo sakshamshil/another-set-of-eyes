@@ -1,6 +1,6 @@
 import asyncio
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 from uuid import uuid4
 
 from sqlalchemy import select, delete
@@ -49,6 +49,7 @@ def _to_pydantic(doc: DocumentORM) -> Document:
         updated_at=doc.updated_at,
         kind=doc.kind or "markdown",
         render_key=doc.render_key,
+        starred=doc.starred,
         metadata=DocumentMetadata(
             source=doc.source,
             tags=doc.tags or [],
@@ -98,10 +99,14 @@ class DocumentStore:
         doc_orm = result.scalar_one_or_none()
         return _to_pydantic(doc_orm) if doc_orm else None
 
-    async def list(self, status: Optional[str] = None) -> list[Document]:
+    async def list(
+        self, status: Optional[str] = None, starred: Optional[bool] = None
+    ) -> list[Document]:
         q = select(DocumentORM).where(DocumentORM.user_id == self.user_id)
         if status:
             q = q.where(DocumentORM.status == status)
+        if starred is not None:
+            q = q.where(DocumentORM.starred.is_(starred))
         q = q.order_by(DocumentORM.updated_at.desc())
         result = await self.db.execute(q)
         return [_to_pydantic(d) for d in result.scalars().all()]
@@ -171,6 +176,26 @@ class DocumentStore:
         await broadcast(self.user_id, "document_updated", {"id": doc.id, "title": doc.title})
         return doc
 
+    async def set_starred(self, doc_id: str, starred: bool) -> Optional[Document]:
+        result = await self.db.execute(
+            select(DocumentORM).where(
+                DocumentORM.id == doc_id,
+                DocumentORM.user_id == self.user_id,
+            )
+        )
+        doc_orm = result.scalar_one_or_none()
+        if not doc_orm:
+            return None
+        # updated_at stays as it is: a star is not an edit and must not reorder the list.
+        doc_orm.starred = starred
+        await self.db.commit()
+        await self.db.refresh(doc_orm)
+        doc = _to_pydantic(doc_orm)
+        # Not document_updated: that event reloads the open tab, which would reset
+        # the scroll position and any state inside an HTML page.
+        await broadcast(self.user_id, "document_starred", {"id": doc.id, "starred": doc.starred})
+        return doc
+
     async def delete(self, doc_id: str) -> bool:
         result = await self.db.execute(
             select(DocumentORM).where(
@@ -214,17 +239,21 @@ class DocumentStore:
         await broadcast(self.user_id, "document_updated", {"id": doc.id, "title": doc.title})
         return doc
 
-    async def clear_all(self) -> int:
+    async def clear_all(self) -> List[str]:  # "list" is a method in this class
+        """Delete every document except the starred ones. Returns the deleted ids."""
         result = await self.db.execute(
-            select(DocumentORM).where(DocumentORM.user_id == self.user_id)
+            delete(DocumentORM)
+            .where(
+                DocumentORM.user_id == self.user_id,
+                DocumentORM.starred.is_(False),
+            )
+            .returning(DocumentORM.id)
         )
-        count = len(result.scalars().all())
-        await self.db.execute(
-            delete(DocumentORM).where(DocumentORM.user_id == self.user_id)
-        )
+        ids = [row[0] for row in result.all()]
         await self.db.commit()
-        await broadcast(self.user_id, "documents_cleared", {"count": count})
-        return count
+        # Clients need the ids: tabs of starred documents must stay open.
+        await broadcast(self.user_id, "documents_cleared", {"count": len(ids), "ids": ids})
+        return ids
 
 
 async def get_by_render_key(db: AsyncSession, key: str) -> Optional[Document]:

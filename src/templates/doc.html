@@ -20,6 +20,14 @@
       <span class="doc-updated">{{ doc.metadata.source or 'unknown' }} · {{ doc.updated_at | timeago }}</span>
     </div>
 
+    <button class="doc-menu-item star-btn" data-action="toggle-star" data-doc-id="{{ doc.id }}"
+            aria-pressed="{{ 'true' if doc.starred else 'false' }}" aria-label="Star">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+      </svg>
+      <span class="star-label">{{ 'Unstar' if doc.starred else 'Star' }}</span>
+    </button>
+
     {% if doc.kind == 'html' and doc.render_key %}
     <button class="doc-menu-item" data-keep-open="900"
             onclick="DocView.copyRenderLink('{{ doc.render_key }}', this)">

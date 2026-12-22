@@ -98,7 +98,11 @@ async def document_list_partial(
 ):
     """HTMX partial — JS injects Authorization header via htmx:configRequest."""
     store = DocumentStore(db, user.id)
-    documents = await store.list(status=status)
+    if status == "starred":
+        # Starred cuts across status, so archived documents show up here too.
+        documents = await store.list(starred=True)
+    else:
+        documents = await store.list(status=status)
     return templates.TemplateResponse("partials/doc_list.html", {
         "request": request,
         "documents": documents,

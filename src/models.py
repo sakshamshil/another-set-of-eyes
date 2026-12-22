@@ -25,6 +25,7 @@ class Document(BaseModel):
     status: Literal["active", "archived"] = "active"
     kind: _KIND = "markdown"
     render_key: Optional[str] = None
+    starred: bool = False
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
     metadata: DocumentMetadata = Field(default_factory=DocumentMetadata)
@@ -54,6 +55,7 @@ class DocumentSummary(BaseModel):
     title: str
     status: str
     kind: _KIND = "markdown"
+    starred: bool = False
     created_at: datetime
     updated_at: datetime
 

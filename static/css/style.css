@@ -735,6 +735,25 @@ body {
   height: 100%;
 }
 
+/* Stars: an empty one shows on hover, a filled one always shows. */
+.doc-item .star-btn {
+  flex-shrink: 0;
+  margin-right: 4px;
+  opacity: 0;
+}
+
+.doc-item:hover .star-btn,
+.doc-item .star-btn:focus-visible,
+.doc-item .star-btn[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.star-btn[aria-pressed="true"] svg,
+.doc-menu-item.star-btn[aria-pressed="true"]:hover svg {
+  color: #fbbf24;
+  fill: currentColor;
+}
+
 /* Dashboard Actions */
 .dashboard-actions {
   display: flex;
@@ -1529,6 +1548,10 @@ body {
   .dashboard-title {
     font-size: 1rem;
   }
+  .view-toggle-group .view-btn {
+    padding: 3px 10px;
+    font-size: 0.75rem;
+  }
   .dashboard-actions {
     flex-wrap: wrap;
     gap: 6px;
@@ -1548,6 +1571,10 @@ body {
   .doc-main {
     min-width: 0;
     gap: 10px;
+  }
+  .doc-item .star-btn {
+    opacity: 1;
+    margin-right: 2px;
   }
   .doc-item .doc-actions {
     opacity: 1;

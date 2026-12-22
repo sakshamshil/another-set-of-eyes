@@ -848,6 +848,12 @@ class TabManager {
         }
     }
 
+    static closeMany(docIds) {
+        docIds.forEach(id => {
+            if (this.tabs.has(id)) this.close(id);
+        });
+    }
+
     static closeAllPending = false;
     static closeAllTimeout = null;
 
@@ -959,10 +965,10 @@ class DocumentManager {
             const res = await authFetch('/api/documents', { method: 'DELETE' });
             if (!res.ok) throw new Error('Failed to clear');
 
-            // Close all tabs
-            TabManager.closeAll();
-
-            // Refresh the list
+            // Starred documents survive, so their tabs stay open. Do not leave this
+            // to the documents_cleared event alone: the stream may be down.
+            const { ids } = await res.json();
+            TabManager.closeMany(ids);
             this.refreshList();
         } catch (err) {
             console.error('Error clearing documents:', err);
@@ -972,7 +978,7 @@ class DocumentManager {
     static resetClearAllButton(button) {
         this.clearAllPending = false;
         button.classList.remove('confirming');
-        button.textContent = 'Clear All';
+        button.textContent = 'Clear Unstarred';
     }
 
     static startInlineEdit(docId) {
@@ -1086,6 +1092,50 @@ class DocumentManager {
         }
     }
 
+    static _starPending = new Set(); // docIds with a star request in flight
+
+    static async toggleStar(docId, button) {
+        // The button shows the old state until the response arrives, so a second
+        // click before then would repeat the same request instead of undoing it.
+        if (this._starPending.has(docId)) return;
+        this._starPending.add(docId);
+        const starred = button.getAttribute('aria-pressed') !== 'true';
+        try {
+            const res = await authFetch(`/api/documents/${docId}/${starred ? 'star' : 'unstar'}`, { method: 'POST' });
+            if (!res.ok) throw new Error('Failed to update star');
+            this.applyStar(docId, starred);
+        } catch (err) {
+            alert('Error: ' + err.message);
+        } finally {
+            this._starPending.delete(docId);
+        }
+    }
+
+    /**
+     * Show a star state everywhere the document appears. Also runs for the SSE
+     * event, so a second screen stays in step. Safe to call more than once.
+     */
+    static applyStar(docId, starred) {
+        const selector = `.star-btn[data-doc-id="${docId}"]`;
+        // The menu is cloned from an inert <template>, which document-wide queries
+        // do not reach. Update the source too, or the next clone shows the old state.
+        const tpl = document.querySelector(`#pane-${docId} .doc-menu-source`);
+        const buttons = [
+            ...document.querySelectorAll(selector),
+            ...(tpl ? tpl.content.querySelectorAll(selector) : []),
+        ];
+        buttons.forEach(btn => {
+            const text = starred ? 'Unstar' : 'Star';
+            btn.setAttribute('aria-pressed', String(starred));
+            const label = btn.querySelector('.star-label');
+            if (label) label.textContent = text;
+            else btn.title = text;
+        });
+
+        // Only the Starred view gains or loses rows when a star changes.
+        if (DocView.currentStatus === 'starred') this.refreshList();
+    }
+
     static refreshList() {
         if (typeof htmx !== 'undefined') {
             htmx.trigger('#document-list', 'refresh');
@@ -1175,6 +1225,10 @@ class SSEClient {
                     if (TabManager.tabs.has(id)) TabManager.load_tab_content(id);
                     break;
 
+                case 'document_starred':
+                    DocumentManager.applyStar(id, msg.data.starred);
+                    break;
+
                 case 'document_deleted':
                     refreshList();
                     if (TabManager.tabs.has(id)) TabManager.close(id);
@@ -1182,7 +1236,7 @@ class SSEClient {
 
                 case 'documents_cleared':
                     refreshList();
-                    Array.from(TabManager.tabs.keys()).forEach(tid => TabManager.close(tid));
+                    TabManager.closeMany(msg.data.ids);
                     break;
             }
         };
@@ -1482,7 +1536,7 @@ const DocMenu = {
 
 /**
  * Doc View
- * Manages the Active / Archived toggle in the dashboard header.
+ * Manages the Active / Archived / Starred toggle in the dashboard header.
  */
 const DocView = {
     /**
@@ -1604,6 +1658,7 @@ document.addEventListener('DOMContentLoaded', () => {
             case 'edit-doc':       DocumentCreator.edit(docId); break;
             case 'archive-doc':    DocumentManager.archive(docId); break;
             case 'unarchive-doc':  DocumentManager.unarchive(docId); break;
+            case 'toggle-star':    DocumentManager.toggleStar(docId, el); break;
             case 'delete-doc':     DocumentManager.delete(docId, el); break;
             case 'copy-install':   AgentInstall.copy(); break;
             case 'new-doc':        DocumentCreator.open(); break;
