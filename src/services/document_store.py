@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from src.db_models import Document as DocumentORM, new_render_key
 from src.models import Document, CreateDocumentRequest, DocumentMetadata
@@ -39,11 +40,11 @@ async def broadcast(user_id, event_type: str, data: dict):
             pass  # Slow/disconnected client — drop event rather than block
 
 
-def _to_pydantic(doc: DocumentORM) -> Document:
+def _to_pydantic(doc: DocumentORM, with_content: bool = True) -> Document:
     return Document(
         id=doc.id,
         title=doc.title,
-        content=doc.content,
+        content=doc.content if with_content else "",
         status=doc.status,
         created_at=doc.created_at,
         updated_at=doc.updated_at,
@@ -102,14 +103,21 @@ class DocumentStore:
     async def list(
         self, status: Optional[str] = None, starred: Optional[bool] = None
     ) -> list[Document]:
-        q = select(DocumentORM).where(DocumentORM.user_id == self.user_id)
+        """List documents, newest first. content is left empty: no list shows it,
+        and one HTML document can be 5 MB. raiseload stops a later read by mistake.
+        """
+        q = (
+            select(DocumentORM)
+            .options(defer(DocumentORM.content, raiseload=True))
+            .where(DocumentORM.user_id == self.user_id)
+        )
         if status:
             q = q.where(DocumentORM.status == status)
         if starred is not None:
             q = q.where(DocumentORM.starred.is_(starred))
         q = q.order_by(DocumentORM.updated_at.desc())
         result = await self.db.execute(q)
-        return [_to_pydantic(d) for d in result.scalars().all()]
+        return [_to_pydantic(d, with_content=False) for d in result.scalars().all()]
 
     async def update(
         self, doc_id: str, title: str, content: str, kind: Optional[str] = None
