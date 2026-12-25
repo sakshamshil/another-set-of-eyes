@@ -3,12 +3,12 @@ from datetime import datetime
 from typing import List, Optional
 from uuid import uuid4
 
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from src.db_models import Document as DocumentORM, new_render_key
-from src.models import Document, CreateDocumentRequest, DocumentMetadata
+from src.models import Document, DocumentSummary, CreateDocumentRequest, DocumentMetadata
 
 # Per-user SSE queues — in-memory, keyed by user_id string.
 # Queues are transient: they live only as long as a client is connected.
@@ -123,7 +123,10 @@ class DocumentStore:
         self, doc_id: str, title: str, content: str, kind: Optional[str] = None
     ) -> Optional[Document]:
         result = await self.db.execute(
-            select(DocumentORM).where(
+            select(DocumentORM)
+            # The old content is about to be replaced: do not fetch it.
+            .options(defer(DocumentORM.content))
+            .where(
                 DocumentORM.id == doc_id,
                 DocumentORM.user_id == self.user_id,
             )
@@ -140,68 +143,49 @@ class DocumentStore:
         if doc_orm.kind == "html" and not doc_orm.render_key:
             doc_orm.render_key = new_render_key()
         doc_orm.updated_at = datetime.utcnow()
+        # No refresh after this: every value is already here, set above or read
+        # by the select, and a refresh would send the whole content back.
         await self.db.commit()
-        await self.db.refresh(doc_orm)
         doc = _to_pydantic(doc_orm)
         # Re-pushing the same file path lands here, not in create(). Without this
         # the open tab never hears about it and sits on stale content.
         await broadcast(self.user_id, "document_updated", {"id": doc.id, "title": doc.title})
         return doc
 
-    async def archive(self, doc_id: str) -> Optional[Document]:
+    async def _set(self, doc_id: str, **values) -> Optional[DocumentSummary]:
+        """Change columns of one document in one statement. Returns only the summary:
+        content can be 5 MB, and no caller of these small changes needs it.
+        """
         result = await self.db.execute(
-            select(DocumentORM).where(
-                DocumentORM.id == doc_id,
-                DocumentORM.user_id == self.user_id,
-            )
+            update(DocumentORM)
+            .where(DocumentORM.id == doc_id, DocumentORM.user_id == self.user_id)
+            .values(**values)
+            .returning(*(getattr(DocumentORM, f) for f in DocumentSummary.model_fields))
+            .execution_options(synchronize_session=False)
         )
-        doc_orm = result.scalar_one_or_none()
-        if not doc_orm:
-            return None
-        doc_orm.status = "archived"
-        doc_orm.updated_at = datetime.utcnow()
+        row = result.one_or_none()
         await self.db.commit()
-        await self.db.refresh(doc_orm)
-        doc = _to_pydantic(doc_orm)
-        await broadcast(self.user_id, "document_updated", {"id": doc.id, "title": doc.title})
+        return DocumentSummary(**row._mapping) if row else None
+
+    async def archive(self, doc_id: str) -> Optional[DocumentSummary]:
+        doc = await self._set(doc_id, status="archived", updated_at=datetime.utcnow())
+        if doc:
+            await broadcast(self.user_id, "document_updated", {"id": doc.id, "title": doc.title})
         return doc
 
-    async def unarchive(self, doc_id: str) -> Optional[Document]:
-        result = await self.db.execute(
-            select(DocumentORM).where(
-                DocumentORM.id == doc_id,
-                DocumentORM.user_id == self.user_id,
-            )
-        )
-        doc_orm = result.scalar_one_or_none()
-        if not doc_orm:
-            return None
-        doc_orm.status = "active"
-        doc_orm.updated_at = datetime.utcnow()
-        await self.db.commit()
-        await self.db.refresh(doc_orm)
-        doc = _to_pydantic(doc_orm)
-        await broadcast(self.user_id, "document_updated", {"id": doc.id, "title": doc.title})
+    async def unarchive(self, doc_id: str) -> Optional[DocumentSummary]:
+        doc = await self._set(doc_id, status="active", updated_at=datetime.utcnow())
+        if doc:
+            await broadcast(self.user_id, "document_updated", {"id": doc.id, "title": doc.title})
         return doc
 
-    async def set_starred(self, doc_id: str, starred: bool) -> Optional[Document]:
-        result = await self.db.execute(
-            select(DocumentORM).where(
-                DocumentORM.id == doc_id,
-                DocumentORM.user_id == self.user_id,
-            )
-        )
-        doc_orm = result.scalar_one_or_none()
-        if not doc_orm:
-            return None
+    async def set_starred(self, doc_id: str, starred: bool) -> Optional[DocumentSummary]:
         # updated_at stays as it is: a star is not an edit and must not reorder the list.
-        doc_orm.starred = starred
-        await self.db.commit()
-        await self.db.refresh(doc_orm)
-        doc = _to_pydantic(doc_orm)
+        doc = await self._set(doc_id, starred=starred)
         # Not document_updated: that event reloads the open tab, which would reset
         # the scroll position and any state inside an HTML page.
-        await broadcast(self.user_id, "document_starred", {"id": doc.id, "starred": doc.starred})
+        if doc:
+            await broadcast(self.user_id, "document_starred", {"id": doc.id, "starred": doc.starred})
         return doc
 
     async def delete(self, doc_id: str) -> bool:
@@ -219,32 +203,20 @@ class DocumentStore:
         await broadcast(self.user_id, "document_deleted", {"id": doc_id})
         return True
 
-    async def find_by_path(self, path: str) -> Optional[Document]:
+    async def find_id_by_path(self, path: str) -> Optional[str]:
+        """Only the id: the caller is about to replace the content."""
         result = await self.db.execute(
-            select(DocumentORM).where(
+            select(DocumentORM.id).where(
                 DocumentORM.path == path,
                 DocumentORM.user_id == self.user_id,
             )
         )
-        doc_orm = result.scalar_one_or_none()
-        return _to_pydantic(doc_orm) if doc_orm else None
+        return result.scalar_one_or_none()
 
-    async def rename(self, doc_id: str, new_title: str) -> Optional[Document]:
-        result = await self.db.execute(
-            select(DocumentORM).where(
-                DocumentORM.id == doc_id,
-                DocumentORM.user_id == self.user_id,
-            )
-        )
-        doc_orm = result.scalar_one_or_none()
-        if not doc_orm:
-            return None
-        doc_orm.title = new_title
-        doc_orm.updated_at = datetime.utcnow()
-        await self.db.commit()
-        await self.db.refresh(doc_orm)
-        doc = _to_pydantic(doc_orm)
-        await broadcast(self.user_id, "document_updated", {"id": doc.id, "title": doc.title})
+    async def rename(self, doc_id: str, new_title: str) -> Optional[DocumentSummary]:
+        doc = await self._set(doc_id, title=new_title, updated_at=datetime.utcnow())
+        if doc:
+            await broadcast(self.user_id, "document_updated", {"id": doc.id, "title": doc.title})
         return doc
 
     async def clear_all(self) -> List[str]:  # "list" is a method in this class
