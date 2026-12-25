@@ -54,14 +54,14 @@ async def create_document(
 ):
     store = DocumentStore(db, user.id)
 
-    existing = None
+    existing_id = None
     if body.metadata and body.metadata.path:
-        existing = await store.find_by_path(body.metadata.path)
+        existing_id = await store.find_id_by_path(body.metadata.path)
 
     kind = body.metadata.kind if body.metadata else None
 
-    if existing:
-        doc = await store.update(existing.id, body.title, body.content, kind=kind)
+    if existing_id:
+        doc = await store.update(existing_id, body.title, body.content, kind=kind)
     else:
         doc = await store.create(body)
 
